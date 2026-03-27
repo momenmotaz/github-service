@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+  github-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: github-microservice
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    environment:
+      - NODE_ENV=production
+      - PORT=3002
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_API_BASE_URL=https://api.github.com
+      - GITHUB_API_TIMEOUT=30000
+      - QUEUE_NAME=github-ingestion
+      - MAX_CONCURRENT_JOBS=3
+      - MAX_FILE_FETCH_CONCURRENCY=5
+      - MAX_FILES=1000
+      - MAX_FILE_SIZE_KB=200
+      - API_KEY=${API_KEY:-}
+      - LOG_LEVEL=info
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - github-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3002/repos/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: github-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    networks:
+      - github-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Optional: Redis Commander for debugging
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: redis-commander
+    restart: unless-stopped
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "8081:8081"
+    depends_on:
+      - redis
+    networks:
+      - github-network
+    profiles:
+      - debug
+
+volumes:
+  redis-data:
+    driver: local
+
+networks:
+  github-network:
+    driver: bridge
